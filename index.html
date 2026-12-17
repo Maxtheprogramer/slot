@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Slot">
+  <meta name="theme-color" content="#0b0b0d">
+  <title>Slot</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <h1 id="screen-title">Today</h1>
+    <div class="top-buttons">
+      <label class="button">
+        Import
+        <input type="file" id="import-file" accept=".json,application/json" hidden>
+      </label>
+      <button id="export-button" class="button">Export</button>
+    </div>
+  </header>
+
+  <p id="message" class="message" hidden></p>
+
+  <section id="empty-state" class="empty-state" hidden>
+    <p>Import your week to see your blocks and free gaps.</p>
+    <label class="button primary">
+      Import my-week.json
+      <input type="file" id="import-file-empty" accept=".json,application/json" hidden>
+    </label>
+  </section>
+
+  <main id="today-screen" hidden>
+    <p id="today-date" class="date-line"></p>
+    <form id="add-form" class="add-form">
+      <input id="add-input" type="text" placeholder="Add: study physics 1h before Fri"
+             autocomplete="off" autocapitalize="off" enterkeyhint="go" aria-label="Add something to do">
+    </form>
+    <section id="task-card" class="task-card" hidden></section>
+    <section id="now-card" class="status-card"></section>
+    <section id="next-card" class="status-card"></section>
+    <h2 id="plans-title" class="section-title plans" hidden>Your plans today</h2>
+    <ol id="plans-left" class="timeline"></ol>
+    <h2 id="free-left-title" class="section-title"></h2>
+    <ol id="gaps-left" class="timeline"></ol>
+  </main>
+
+  <main id="week-screen" hidden>
+    <nav id="day-picker" class="day-picker"></nav>
+    <ol id="day-timeline" class="timeline"></ol>
+  </main>
+
+  <nav class="tab-bar">
+    <button class="tab" data-screen="today">Today</button>
+    <button class="tab" data-screen="week">Week</button>
+  </nav>
+
+  <!-- The edit sheet: slides up when you tap a block, a gap, or "+ Add a block" -->
+  <dialog id="editor" class="sheet">
+    <form id="editor-form">
+      <h2 id="editor-title">Edit block</h2>
+
+      <div id="scope-row" class="segmented">
+        <button type="button" id="scope-day" data-scope="day">Only this day</button>
+        <button type="button" data-scope="week">Every week</button>
+      </div>
+
+      <label class="field">Title
+        <input id="field-title" type="text" autocomplete="off">
+      </label>
+      <label class="field" id="date-field">Date
+        <input id="field-date" type="date">
+      </label>
+      <div class="field-row">
+        <label class="field">Start <input id="field-start" type="time"></label>
+        <label class="field">End <input id="field-end" type="time"></label>
+      </div>
+
+      <div id="week-fields">
+        <label class="field">Type <select id="field-type"></select></label>
+        <div class="field">Days <div id="field-days" class="day-checks"></div></div>
+        <label class="check"><input id="field-travel" type="checkbox"> I travel there (30 min buffer)</label>
+      </div>
+
+      <p id="editor-error" class="message error" hidden></p>
+
+      <button type="submit" class="sheet-button primary">Save</button>
+      <button type="button" id="editor-reset" class="sheet-button secondary">Back to normal this day</button>
+      <button type="button" id="editor-delete" class="sheet-button danger">Delete</button>
+      <button type="button" id="editor-cancel" class="sheet-button secondary">Cancel</button>
+    </form>
+  </dialog>
+
+  <script src="scheduler.js"></script>
+  <script src="parser.js"></script>
+  <script src="app.js"></script>
+  <script src="editor.js"></script>
+</body>
+</html>

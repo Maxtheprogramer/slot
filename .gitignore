@@ -1,0 +1,9 @@
+# My real timetable — private, never commit it
+my-week.json
+
+# My notes for Claude — stays on this computer, not on GitHub
+CLAUDE.md
+.claude/
+
+# Backups exported from the app
+slot-backup*.json

@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Slot tests</title>
+  <style>
+    body { font: 16px -apple-system, system-ui, sans-serif; padding: 16px; }
+    .pass { color: #1a7f37; }
+    .fail { color: #cf222e; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>Slot tests</h1>
+  <p id="summary"></p>
+  <ul id="results"></ul>
+
+  <script src="scheduler.js"></script>
+  <script src="parser.js"></script>
+  <script>
+    // A tiny test helper, like Python's `assert` but it reports instead of crashing.
+    const results = [];
+    function check(name, actual, expected) {
+      const passed = JSON.stringify(actual) === JSON.stringify(expected);
+      results.push({ name, passed, actual, expected });
+    }
+
+    // Made-up week for testing. Never put the real my-week.json here.
+    const sampleWeek = {
+      day: {
+        weekdays: { wake: "07:00", sleep: "23:00" },
+        weekend: { wake: "09:00", sleep: "23:00" },
+      },
+      fixed: [
+        { title: "School", type: "school", days: ["Mon"], start: "08:00", end: "15:00" },
+        { title: "Club", type: "sport", days: ["Mon"], start: "16:00", end: "18:00" },
+        { title: "Snack", type: "routine", days: ["Mon"], start: "15:00", end: "15:10" },
+        { title: "Game", type: "sport", days: ["Sat"], start: "09:00", end: "11:00" },
+      ],
+    };
+
+    check("timeToMinutes 07:15", timeToMinutes("07:15"), 435);
+    check("timeToMinutes 24:00", timeToMinutes("24:00"), 1440);
+    check("minutesToTime 435", minutesToTime(435), "07:15");
+    check("formatDuration 90", formatDuration(90), "1 h 30 min");
+    check("formatDuration 120", formatDuration(120), "2 h");
+    check("formatDuration 45", formatDuration(45), "45 min");
+
+    const monGaps = planForDay(sampleWeek, "Mon").items
+      .filter((item) => item.kind === "gap")
+      .map((gap) => minutesToTime(gap.start) + "-" + minutesToTime(gap.end));
+    check("Monday gaps (before school, after snack, evening)", monGaps,
+      ["07:00-08:00", "15:10-16:00", "18:00-23:00"]);
+
+    check("Monday free minutes", planForDay(sampleWeek, "Mon").freeMinutes, 60 + 50 + 300);
+
+    const satGaps = planForDay(sampleWeek, "Sat").items.filter((i) => i.kind === "gap");
+    check("Saturday: block at wake-up leaves no morning gap",
+      satGaps.map((g) => minutesToTime(g.start)), ["11:00"]);
+
+    check("Sunday: whole day is one gap",
+      planForDay(sampleWeek, "Sun").items.map((i) => i.kind + " " + minutesToTime(i.start) + "-" + minutesToTime(i.end)),
+      ["gap 09:00-23:00"]);
+
+    const overlapping = [
+      { start: 600, end: 700 }, { start: 650, end: 720 },
+    ];
+    check("Overlapping blocks do not create a fake gap",
+      findGaps(overlapping, { start: 600, end: 800 }).map((g) => [g.start, g.end]), [[720, 800]]);
+
+    check("Gaps under 15 min are hidden",
+      findGaps([{ start: 610, end: 700 }], { start: 600, end: 710 }), []);
+
+    check("Valid week has no problems", validateWeek(sampleWeek), []);
+    check("Broken week is reported", validateWeek({ day: {}, fixed: "nope" }).length > 0, true);
+    check("Block that ends before it starts is reported",
+      validateWeek({ ...sampleWeek, fixed: [{ title: "X", days: ["Mon"], start: "10:00", end: "09:00" }] }),
+      ["Block 1 (X): ends before it starts."]);
+
+    // Today: Monday at 15:30 (930 min) is inside the 15:10–16:00 gap.
+    const monPlan = planForDay(sampleWeek, "Mon");
+    const at1530 = todayStatus(monPlan, timeToMinutes("15:30"));
+    check("Today 15:30: now is a free gap", at1530.current.kind, "gap");
+    check("Today 15:30: next block is Club", at1530.next.title, "Club");
+    check("Today 15:30: gaps left start from now",
+      at1530.gapsLeft.map((g) => minutesToTime(g.start) + "-" + minutesToTime(g.end)),
+      ["15:30-16:00", "18:00-23:00"]);
+    check("Today 15:30: free minutes left", at1530.freeMinutesLeft, 30 + 300);
+
+    const at1000 = todayStatus(monPlan, timeToMinutes("10:00"));
+    check("Today 10:00: now is School", at1000.current.title, "School");
+    check("Today 10:00: next is Snack", at1000.next.title, "Snack");
+
+    const at1555 = todayStatus(monPlan, timeToMinutes("15:55"));
+    check("Today 15:55: 5 min left of a gap is not listed",
+      at1555.gapsLeft.map((g) => minutesToTime(g.start)), ["18:00"]);
+
+    const at2330 = todayStatus(monPlan, timeToMinutes("23:30"));
+    check("Today after bedtime: nothing now, nothing next, no gaps",
+      [at2330.current, at2330.next, at2330.freeMinutesLeft], [null, null, 0]);
+
+    // ---------- Add by sentence (pretend today is Thursday = 3) ----------
+    const THU = 3;
+    const summary = (task) => [task.activity, task.kind, task.minutes, task.deadline && task.deadline.label];
+
+    check("Parse: study physics 1h before Friday",
+      summary(parseTask("study physics 1h before Friday", THU)), ["Study physics", "study", 60, "before Fri"]);
+    check("Parse: 'before Friday' means finish by the end of Thursday",
+      parseTask("study physics 1h before Friday", THU).deadline, { fromDay: 0, toDay: 1, toMinutes: 0, label: "before Fri" });
+    check("Parse: run 45 min saturday (only on that day)",
+      parseTask("run 45 min saturday", THU).deadline, { fromDay: 2, toDay: 2, toMinutes: 1440, label: "on Sat" });
+    check("Parse: ride 1h30 this weekend",
+      summary(parseTask("ride 1h30 this weekend", THU)), ["Ride", "ride", 90, "this weekend"]);
+    check("Parse: essay 1.5 hours by fri", parseTask("essay 1.5 hours by fri", THU).minutes, 90);
+    check("Parse: read half an hour tomorrow",
+      summary(parseTask("read half an hour tomorrow", THU)), ["Read", "study", 30, "tomorrow"]);
+    check("Parse: 2 hours 15 min", parseTask("coding project 2 hours 15 min by sun", THU).minutes, 135);
+    check("Parse: filler words removed",
+      parseTask("I need to do laundry for an hour today", THU).activity, "Laundry");
+    check("Parse: 'until' works like 'by'",
+      parseTask("clean room 30 min until sunday", THU).deadline.label, "by Sun");
+
+    const noLength = parseTask("revise for chemistry test by friday", THU);
+    check("Parse: missing length asks how long", nextQuestion(noLength, THU).field, "minutes");
+    check("Parse: test is noticed", noLength.mentionsTest, true);
+
+    const noDeadline = parseTask("tidy desk 20 min", THU);
+    check("Parse: missing deadline asks by when",
+      nextQuestion(noDeadline, THU).choices.map((c) => c.label), ["Today", "Tomorrow", "This week", "No rush"]);
+
+    const sameDay = parseTask("homework 2 hours by thursday", THU);
+    check("Parse: 'by Thursday' on a Thursday asks which one",
+      nextQuestion(sameDay, THU).choices.map((c) => c.label), ["Today", "Next Thu"]);
+    check("Parse: 'before Thursday' on a Thursday means next week",
+      parseTask("homework 2h before thursday", THU).deadline.toDay, 7);
+
+    check("Parse: complete task has no question", nextQuestion(parseTask("gym 1h by sat", THU), THU), null);
+    check("Parse: no activity gives empty text", parseTask("1h before friday", THU).activity, "");
+
+    // ---------- Suggestions ----------
+    // Made-up week: weekdays have school and a club, Tue/Thu have a study block.
+    const testWeek = {
+      day: { weekdays: { wake: "07:00", sleep: "23:00" }, weekend: { wake: "09:00", sleep: "23:00" } },
+      fixed: [
+        { title: "School", type: "school", days: ["Mon", "Tue", "Wed", "Thu", "Fri"], start: "08:00", end: "16:00" },
+        { title: "Club", type: "sport", days: ["Mon", "Wed"], start: "17:00", end: "19:00", travel: true },
+        { title: "Study", type: "study", days: ["Tue", "Thu"], start: "20:00", end: "21:00" },
+        { title: "Match", type: "sport", days: ["Sat"], start: "09:00", end: "12:00" },
+      ],
+    };
+    // Days starting on Monday (offset 0) in December; `placed` adds my own blocks per offset.
+    function testDays(count, placed = {}) {
+      return Array.from({ length: count }, (_, offset) => ({
+        offset, dayName: DAY_NAMES[offset % 7], month: 11,
+        plan: planForDay(testWeek, DAY_NAMES[offset % 7], placed[offset] || []),
+      }));
+    }
+    const task = (kind, minutes, toDay, extra = {}) =>
+      ({ activity: "x", kind, minutes, mentionsTest: false, deadline: { fromDay: 0, toDay, toMinutes: 1440, label: "" }, ...extra });
+    const show = (s) => `${s.dayName} ${minutesToTime(s.start)}-${minutesToTime(s.end)}`;
+
+    check("Usable ranges keep 10 min from blocks, 30 min from travel blocks",
+      usableRanges(planForDay(testWeek, "Mon")).map((r) => minutesToTime(r.start) + "-" + minutesToTime(r.end)),
+      ["07:00-07:50", "16:10-16:30", "19:30-23:00"]);
+
+    const studyPicks = suggestTimes(task("study", 60, 6), testDays(7), 0);
+    check("Study task: first pick is the Tuesday study block",
+      [show(studyPicks.find((s) => s.inStudyBlock)), studyPicks.find((s) => s.inStudyBlock).reasons[0]],
+      ["Tue 20:00-21:00", "In your study block"]);
+    check("Study task: both study blocks are used before free time",
+      studyPicks.filter((s) => s.inStudyBlock).length, 2);
+
+    check("3 suggestions on 3 different days when the deadline allows",
+      new Set(suggestTimes(task("other", 60, 6), testDays(7), 0).map((s) => s.dayOffset)).size, 3);
+
+    const allDays = testDays(7);
+    const everything = allCandidates(task("other", 45, 6), allDays, 0);
+    const clashes = everything.filter((c) => blocksOf(allDays[c.dayOffset].plan).some(
+      (b) => c.start < b.end + BUFFER_MINUTES && b.start < c.end + BUFFER_MINUTES));
+    check("No candidate overlaps a block or sits closer than 10 min", clashes.length, 0);
+    check("No candidate goes past bedtime", everything.filter((c) => c.end > 23 * 60).length, 0);
+
+    check("Never after the deadline (by Tuesday = offsets 0 and 1 only)",
+      allCandidates(task("other", 60, 1), testDays(7), 0).every((c) => c.dayOffset <= 1), true);
+    check("'Before Tuesday' (toMinutes 0) allows Monday only",
+      allCandidates(task("other", 60, 1, { deadline: { fromDay: 0, toDay: 1, toMinutes: 0, label: "" } }), testDays(7), 0)
+        .every((c) => c.dayOffset === 0), true);
+    check("Nothing before 'now' today",
+      allCandidates(task("other", 30, 0), testDays(1), timeToMinutes("20:07"))
+        .map((c) => minutesToTime(c.start))[0], "20:10");
+
+    const ridePicks = suggestTimes(task("ride", 90, 6), testDays(7), 0);
+    const bestRide = [...ridePicks].sort((a, b) => b.score - a.score)[0];
+    check("Ride: best pick is in daylight at the weekend",
+      [bestRide.dayName, bestRide.reasons], ["Sat", ["In daylight", "Weekend"]]);
+    check("Ride: no dark weekday ride when weekend daylight is free",
+      ridePicks.every((s) => s.reasons.includes("In daylight")), true);
+
+    const lateStudy = suggestTimes(task("study", 60, 0), testDays(1), 0);
+    check("Study on a practice day avoids late evening", lateStudy[0].end <= LATE_EVENING, true);
+
+    const urgent = suggestTimes(task("other", 60, 2, { mentionsTest: true }), testDays(7), 0);
+    check("Test coming up: earliest day first", urgent[0].dayOffset, 0);
+
+    check("Placed blocks are busy too",
+      usableRanges(planForDay(testWeek, "Sun", [{ kind: "block", type: "planned", title: "Ride", start: 600, end: 720 }]))
+        .map((r) => minutesToTime(r.start) + "-" + minutesToTime(r.end)), ["09:00-09:50", "12:10-23:00"]);
+
+    const filledStudy = { 1: [{ kind: "block", type: "planned", title: "Read", start: 1200, end: 1260 }] };
+    check("A filled study block is not offered again",
+      suggestTimes(task("study", 60, 1), testDays(2, filledStudy), 0).some((s) => s.inStudyBlock), false);
+
+    const tueWithPlan = planForDay(testWeek, "Tue", [{ kind: "block", type: "planned", title: "Read", start: 1200, end: 1260 }]);
+    check("Today: my block inside a study block is shown as Now and Next",
+      [todayStatus(tueWithPlan, 1210).current.title, todayStatus(tueWithPlan, 1000).next.title], ["Read", "Read"]);
+    check("Today: my blocks still ahead are listed",
+      todayStatus(tueWithPlan, 1000).myBlocksLeft.map((b) => b.title), ["Read"]);
+
+    // ---------- Manual control: one-day changes ----------
+    const idWeek = { ...testWeek, fixed: testWeek.fixed.map((b, i) => ({ ...b, id: "f" + i })) };
+    const titlesOn = (day, changes) => blocksForDay(idWeek, day, changes).map((b) => b.title + " " + minutesToTime(b.start));
+
+    check("One-day delete removes the block that day only",
+      [titlesOn("Mon", [{ fixedId: "f1", block: null }]), titlesOn("Mon", [])],
+      [["School 08:00"], ["School 08:00", "Club 17:00"]]);
+    check("One-day edit moves the block that day only",
+      titlesOn("Mon", [{ fixedId: "f1", block: { title: "Club", type: "sport", start: "18:00", end: "20:00" } }]),
+      ["School 08:00", "Club 18:00"]);
+    check("A one-day change for another block does nothing here",
+      titlesOn("Tue", [{ fixedId: "f1", block: null }]), ["School 08:00", "Study 20:00"]);
+    check("Gaps follow a one-day delete",
+      planForDay(idWeek, "Mon", [], [{ fixedId: "f1", block: null }]).freeMinutes, 60 + 420);
+
+    const tooLong = task("other", 600, 0);
+    check("Nothing fits: no suggestions", suggestTimes(tooLong, testDays(1), 0), []);
+    check("Nothing fits: longest possible session is offered", longestPossible(tooLong, testDays(1), 0), 210);
+
+    // Show the results on the page.
+    const list = document.getElementById("results");
+    for (const r of results) {
+      const li = document.createElement("li");
+      li.className = r.passed ? "pass" : "fail";
+      li.textContent = (r.passed ? "✓ " : "✗ ") + r.name +
+        (r.passed ? "" : `  — got ${JSON.stringify(r.actual)}, expected ${JSON.stringify(r.expected)}`);
+      list.appendChild(li);
+    }
+    const failed = results.filter((r) => !r.passed).length;
+    document.getElementById("summary").innerHTML = failed === 0
+      ? `<b class="pass">All ${results.length} tests passed.</b>`
+      : `<b class="fail">${failed} of ${results.length} tests failed.</b>`;
+  </script>
+</body>
+</html>
